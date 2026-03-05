@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<title>Para Vane 💕</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{width:100%;height:100%;overflow:hidden;background:#000;touch-action:none;}
+  canvas{display:block;position:fixed;top:0;left:0;width:100%;height:100%;}
+
+  #title{
+    position:fixed;top:5%;width:100%;text-align:center;
+    z-index:10;pointer-events:none;
+  }
+  #title h1{
+    font-family:Georgia,serif;
+    font-size:clamp(1.5rem,7vw,3rem);
+    font-weight:bold;color:#fff;
+    text-shadow:0 0 16px #ff2d6e,0 0 32px #ff0044;
+    letter-spacing:0.06em;
+    /* animación CSS pura — zero JS cost */
+    animation:pulse 2s ease-in-out infinite;
+    will-change:text-shadow;
+  }
+  @keyframes pulse{
+    0%,100%{text-shadow:0 0 16px #ff2d6e,0 0 32px #ff0044;}
+    50%{text-shadow:0 0 28px #ff69b4,0 0 56px #ff2d6e;}
+  }
+
+  #dedication{
+    position:fixed;bottom:4%;width:100%;text-align:center;
+    z-index:10;pointer-events:none;padding:0 1.2rem;
+  }
+  #dedication p{
+    font-family:Georgia,serif;
+    font-size:clamp(0.8rem,3.5vw,1.05rem);
+    color:rgba(255,255,255,0.88);font-style:italic;line-height:1.65;
+    text-shadow:0 0 8px rgba(255,80,130,0.5);
+  }
+
+  /* Anillo orbital — 100% CSS, cero JS */
+  #ring-wrap{
+    position:fixed;bottom:19%;left:50%;transform:translateX(-50%);
+    width:280px;height:80px;perspective:350px;
+    z-index:5;pointer-events:none;
+  }
+  #ring-inner{
+    position:absolute;inset:0;
+    transform-style:preserve-3d;
+    animation:ringRotate 12s linear infinite;
+    will-change:transform;
+  }
+  @keyframes ringRotate{
+    from{transform:rotateX(75deg) rotateZ(0deg);}
+    to{transform:rotateX(75deg) rotateZ(360deg);}
+  }
+  #ring-inner span{
+    position:absolute;top:50%;left:50%;
+    font-size:0.62rem;color:rgba(255,175,200,0.85);
+    text-shadow:0 0 5px #ff69b4;white-space:nowrap;
+  }
+
+  #btn{
+    position:fixed;bottom:12%;left:50%;transform:translateX(-50%);
+    z-index:20;background:transparent;
+    border:1.5px solid rgba(255,100,150,0.65);
+    color:rgba(255,175,200,0.9);
+    font-size:clamp(0.65rem,3vw,0.8rem);
+    letter-spacing:0.18em;text-transform:uppercase;
+    padding:0.7rem 1.8rem;border-radius:100px;cursor:pointer;
+    font-family:Georgia,serif;
+    transition:background 0.3s,box-shadow 0.3s;
+    /* sin backdrop-filter — muy costoso en móvil */
+    -webkit-appearance:none;appearance:none;
+  }
+  #btn:active{
+    background:rgba(255,50,100,0.18);
+    box-shadow:0 0 20px rgba(255,50,100,0.35);
+  }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div id="title"><h1>Mi niña vane</h1></div>
+<div id="ring-wrap"><div id="ring-inner"></div></div>
+<div id="dedication"><p><br></p></div>
+<button id="btn">✨ Toca mi corazón ✨</button>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+'use strict';
+
+/* ─────────────────────────────────────────
+   DETECCIÓN DE CAPACIDAD DEL DISPOSITIVO
+   ───────────────────────────────────────── */
+const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+const PR = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
+
+// Partículas según potencia del dispositivo
+const N_HEART = isMobile ? 4000 : 7000;   // corazón
+const N_GLOW  = isMobile ? 200  : 400;    // glow
+const N_EXPL  = isMobile ? 600  : 1200;   // explosión
+const N_STAR  = isMobile ? 800  : 1600;   // estrellas
+
+/* ─────────────────────────────────────────
+   RENDERER — ajustes críticos para móvil
+   ───────────────────────────────────────── */
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: false,        // OFF en móvil = enorme ganancia de FPS
+  alpha: false,            // fondo opaco = más rápido
+  powerPreference: 'high-performance',
+  precision: 'mediump',   // mediump suficiente para partículas
+  stencil: false,
+  depth: false,
+});
+renderer.setPixelRatio(PR);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x000000, 1);
+
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 100);
+camera.position.z = 5;
+
+/* ─────────────────────────────────────────
+   UTILIDADES
+   ───────────────────────────────────────── */
+// Precalcular puntos del corazón para no recalcular en cada partícula
+const HEART_CACHE = 512;
+const hx = new Float32Array(HEART_CACHE);
+const hy = new Float32Array(HEART_CACHE);
+for (let i=0; i<HEART_CACHE; i++) {
+  const u = (i/HEART_CACHE) * Math.PI * 2;
+  const su = Math.sin(u);
+  hx[i] = 16 * su*su*su;
+  hy[i] = 13*Math.cos(u) - 5*Math.cos(2*u) - 2*Math.cos(3*u) - Math.cos(4*u);
+}
+
+function heartSurface(u, v) {
+  // Lookups en cache — evita trig en cada llamada
+  const idx = Math.floor(((u % (Math.PI*2)) / (Math.PI*2)) * HEART_CACHE) % HEART_CACHE;
+  const x2d = hx[idx], y2d = hy[idx];
+  const cx=0, cy=4;
+  const dx=x2d-cx, dy=y2d-cy;
+  const dlen = Math.sqrt(dx*dx+dy*dy) || 1;
+  const R = Math.max(0.05, (15-dlen)*0.3);
+  const cv = Math.cos(v), sv = Math.sin(v);
+  return [
+    (x2d + cv*R*(dx/dlen)) * 0.09,
+    (y2d + cv*R*(dy/dlen)*0.55) * 0.09,
+    sv * R * 0.5 * 0.09
+  ];
+}
+
+/* ─────────────────────────────────────────
+   ESTRELLAS — material simple, sin shader
+   ───────────────────────────────────────── */
+{
+  const pos = new Float32Array(N_STAR*3);
+  for (let i=0;i<pos.length;i++) pos[i]=(Math.random()-0.5)*60;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
+  scene.add(new THREE.Points(geo,
+    new THREE.PointsMaterial({color:0xffffff,size:0.07,transparent:true,opacity:0.65,depthWrite:false})
+  ));
+}
+
+/* ─────────────────────────────────────────
+   SHADER COMPARTIDO — vertex + fragment
+   mínimas operaciones, sin branching
+   ───────────────────────────────────────── */
+const VERT = `
+  attribute float size;
+  varying vec3 vCol;
+  uniform float uT, uEx, uPR;
+  void main(){
+    vCol = color;
+    vec3 p = position;
+    // latido — solo 2 sines
+    float b = 1.0 + sin(uT*3.5)*0.09 + sin(uT*7.0)*0.03;
+    p *= b;
+    // micro ondulación
+    p.x += sin(uT*1.3 + p.y*5.0)*0.011;
+    p.y += cos(uT*1.1 + p.x*4.0)*0.009;
+    // explosión — branch solo cuando activo
+    p.x += sin(p.x*18.0+uT*2.0)*uEx*3.2;
+    p.y += cos(p.y*18.0+uT*2.0)*uEx*3.2 + uEx*1.8;
+    p.z += sin(p.z*12.0+uT*1.5)*uEx*2.0;
+    vec4 mv = modelViewMatrix*vec4(p,1.0);
+    gl_Position = projectionMatrix*mv;
+    float s = size*uPR*(1.0+sin(uT*2.0+p.x*5.0)*0.15)*(1.0+uEx*2.0);
+    gl_PointSize = s*(3.2/-mv.z);
+  }
+`;
+const FRAG = `
+  varying vec3 vCol;
+  uniform float uEx;
+  void main(){
+    vec2 uv=gl_PointCoord-0.5;
+    float r=dot(uv,uv); // r² — evita sqrt
+    if(r>0.25) discard;  // r²>0.5²
+    float a = (1.0-smoothstep(0.09,0.25,r));
+    float fade = uEx>0.0 ? max(0.0, 1.0-uEx*0.9) : 1.0;
+    gl_FragColor = vec4(vCol + (0.25-r)*1.2, a*0.92*fade);
+  }
+`;
+
+/* ─────────────────────────────────────────
+   CORAZÓN
+   ───────────────────────────────────────── */
+const hPos = new Float32Array(N_HEART*3);
+const hCol = new Float32Array(N_HEART*3);
+const hSiz = new Float32Array(N_HEART);
+
+// Colores precalculados como arrays para evitar objetos Three.Color en loop
+const COLORS = [
+  [0.67,0,0.13],   // cDeep
+  [1.0,0.06,0.25], // cRed
+  [1.0,0.33,0.6],  // cPink
+  [1.0,0.67,0.8],  // cLight
+  [1.0,0.88,0.93], // cWhite
+];
+function lerpCol(a,b,t){ return [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t]; }
+
+for (let i=0; i<N_HEART; i++) {
+  const u = Math.random()*Math.PI*2;
+  const v = Math.random()*Math.PI*2;
+  const [bx,by,bz] = heartSurface(u,v);
+  const j = Math.random()*0.04;
+  hPos[i*3]   = bx+(Math.random()-0.5)*j;
+  hPos[i*3+1] = by+(Math.random()-0.5)*j;
+  hPos[i*3+2] = bz+(Math.random()-0.5)*j*0.4;
+
+  const zN  = Math.max(0, bz*3+0.5);
+  const mix = Math.random();
+  let c;
+  if      (zN>0.8)  c = lerpCol(COLORS[3],COLORS[4],Math.random());
+  else if (mix<0.3) c = lerpCol(COLORS[0],COLORS[1],Math.random());
+  else if (mix<0.7) c = lerpCol(COLORS[1],COLORS[2],Math.random());
+  else              c = lerpCol(COLORS[2],COLORS[3],Math.random());
+
+  hCol[i*3]=c[0]; hCol[i*3+1]=c[1]; hCol[i*3+2]=c[2];
+  hSiz[i] = 2.0 + Math.random()*4.5 + zN*3.5;
+}
+
+const heartGeo = new THREE.BufferGeometry();
+heartGeo.setAttribute('position', new THREE.BufferAttribute(hPos,3));
+heartGeo.setAttribute('color',    new THREE.BufferAttribute(hCol,3));
+heartGeo.setAttribute('size',     new THREE.BufferAttribute(hSiz,1));
+
+const heartMat = new THREE.ShaderMaterial({
+  vertexColors:true, transparent:true, depthWrite:false,
+  uniforms:{ uT:{value:0}, uEx:{value:0}, uPR:{value:PR} },
+  vertexShader: VERT, fragmentShader: FRAG,
+});
+
+const heart = new THREE.Points(heartGeo, heartMat);
+heart.position.y = -0.1;
+scene.add(heart);
+
+/* ─────────────────────────────────────────
+   GLOW — partículas grandes semitransparentes
+   ───────────────────────────────────────── */
+const gPos = new Float32Array(N_GLOW*3);
+const gSiz = new Float32Array(N_GLOW);
+const gCol = new Float32Array(N_GLOW*3);
+for(let i=0;i<N_GLOW;i++){
+  const [bx,by,bz]=heartSurface(Math.random()*Math.PI*2,Math.random()*Math.PI*2);
+  const sp=0.1+Math.random()*0.45;
+  gPos[i*3]  =bx+(Math.random()-0.5)*sp;
+  gPos[i*3+1]=by+(Math.random()-0.5)*sp;
+  gPos[i*3+2]=bz+(Math.random()-0.5)*0.2;
+  gSiz[i]=16+Math.random()*24;
+  gCol[i*3]=1; gCol[i*3+1]=0.25+Math.random()*0.2; gCol[i*3+2]=0.5+Math.random()*0.3;
+}
+const glowGeo = new THREE.BufferGeometry();
+glowGeo.setAttribute('position',new THREE.BufferAttribute(gPos,3));
+glowGeo.setAttribute('color',   new THREE.BufferAttribute(gCol,3));
+glowGeo.setAttribute('size',    new THREE.BufferAttribute(gSiz,1));
+
+// Shader glow simplificado — solo alpha pulsante
+const glowMat = new THREE.ShaderMaterial({
+  vertexColors:true, transparent:true, depthWrite:false,
+  uniforms:{ uT:{value:0}, uEx:{value:0}, uPR:{value:PR} },
+  vertexShader:`
+    attribute float size; varying vec3 vCol; varying float vId;
+    uniform float uT, uEx, uPR;
+    void main(){
+      vCol=color; vId=position.x*7.3+position.y*13.1;
+      float b=1.0+sin(uT*3.5)*0.09;
+      vec4 mv=modelViewMatrix*vec4(position*b,1.0);
+      gl_Position=projectionMatrix*mv;
+      gl_PointSize=size*uPR*(3.2/-mv.z);
+    }
+  `,
+  fragmentShader:`
+    varying vec3 vCol; varying float vId; uniform float uT;
+    void main(){
+      vec2 uv=gl_PointCoord-0.5; float r=dot(uv,uv);
+      if(r>0.25) discard;
+      float a=(0.25-r)*2.0*0.12*(0.4+0.6*sin(uT*1.8+vId));
+      gl_FragColor=vec4(vCol,a);
+    }
+  `,
+});
+const glowPts = new THREE.Points(glowGeo, glowMat);
+glowPts.position.y = -0.1;
+scene.add(glowPts);
+
+/* ─────────────────────────────────────────
+   FRASE DE PARTÍCULAS DENTRO DEL CORAZÓN
+   Técnica: dibujar texto en canvas 2D oculto,
+   samplear píxeles blancos → posiciones 3D
+   ───────────────────────────────────────── */
+function buildTextParticles(lines, opts={}) {
+  const {
+    W = 420, H = 160,
+    fontSize = isMobile ? 22 : 26,
+    fontFace = 'Georgia',
+    scaleX = 0.0045, scaleY = 0.0045,
+    offsetX = 0, offsetY = 0,
+    step = isMobile ? 3 : 2,   // cada cuántos px muestrear
+    zDepth = 0.08,
+  } = opts;
+
+  // Canvas temporal invisible
+  const tc = document.createElement('canvas');
+  tc.width = W; tc.height = H;
+  const tx = tc.getContext('2d');
+  tx.clearRect(0,0,W,H);
+  tx.fillStyle = '#fff';
+  tx.shadowBlur = 0;
+  tx.font = `${fontSize}px ${fontFace}`;
+  tx.textAlign = 'center';
+  tx.textBaseline = 'middle';
+
+  // Múltiples líneas centradas
+  const lineH = fontSize * 1.4;
+  const startY = H/2 - ((lines.length-1)*lineH)/2;
+  lines.forEach((line,i) => tx.fillText(line, W/2, startY + i*lineH));
+
+  // Samplear píxeles
+  const imageData = tx.getImageData(0,0,W,H).data;
+  const pts = [];
+  for(let y=0; y<H; y+=step){
+    for(let x=0; x<W; x+=step){
+      const idx=(y*W+x)*4;
+      if(imageData[idx+3] > 30){ // umbral bajo = captura bordes
+        // Mapear de px → espacio 3D centrado
+        pts.push([
+          (x - W/2) * scaleX + offsetX,
+          -(y - H/2) * scaleY + offsetY,
+          (Math.random()-0.5)*zDepth,
+        ]);
+      }
+    }
+  }
+  return pts;
+}
+
+// Líneas de la frase — se parte en 3 para que entre en el corazón
+const TEXT_LINES = ['Mi hogar no es', 'un sitio, es una', 'persona: tú'];
+const textPts = buildTextParticles(TEXT_LINES, {
+  W: 520, H: 210,
+  fontSize: isMobile ? 28 : 34,
+  scaleX: 0.0032, scaleY: 0.0032,
+  offsetX: 0, offsetY: 0.05,
+  step: isMobile ? 2 : 1,
+  zDepth: 0.005,
+});
+
+const N_TEXT = textPts.length;
+const tPos = new Float32Array(N_TEXT*3);
+const tCol = new Float32Array(N_TEXT*3);
+const tSiz = new Float32Array(N_TEXT);
+
+for(let i=0;i<N_TEXT;i++){
+  tPos[i*3]   = textPts[i][0];
+  tPos[i*3+1] = textPts[i][1];
+  tPos[i*3+2] = textPts[i][2] + 0.6; // muy al frente
+  tCol[i*3]   = 1.0; // blanco puro
+  tCol[i*3+1] = 1.0;
+  tCol[i*3+2] = 1.0;
+  tSiz[i] = isMobile ? 1.6 : 1.4; // fino y legible
+}
+
+const textGeo = new THREE.BufferGeometry();
+textGeo.setAttribute('position', new THREE.BufferAttribute(tPos,3));
+textGeo.setAttribute('color',    new THREE.BufferAttribute(tCol,3));
+textGeo.setAttribute('size',     new THREE.BufferAttribute(tSiz,1));
+
+// Shader propio para el texto: parpadeo suave + fade con explosión
+const textMat = new THREE.ShaderMaterial({
+  vertexColors:true, transparent:true, depthWrite:false,
+  uniforms:{ uT:{value:0}, uEx:{value:0}, uPR:{value:PR} },
+  vertexShader:`
+    attribute float size; varying vec3 vCol; varying float vFlicker;
+    uniform float uT, uEx, uPR;
+    void main(){
+      vCol = color;
+      // ID único por partícula para parpadeo desincronizado
+      vFlicker = sin(position.x*31.7 + position.y*17.3);
+      vec3 p = position;
+      // latido junto al corazón
+      float b = 1.0 + sin(uT*3.5)*0.09 + sin(uT*7.0)*0.03;
+      p *= b;
+      // dispersión en explosión
+      p.x += sin(p.x*18.0+uT*2.0)*uEx*3.2;
+      p.y += cos(p.y*18.0+uT*2.0)*uEx*3.2 + uEx*1.8;
+      p.z += sin(p.z*12.0+uT*1.5)*uEx*2.0;
+      vec4 mv = modelViewMatrix*vec4(p,1.0);
+      gl_Position = projectionMatrix*mv;
+      float s = size*uPR*(1.0+uEx*2.0);
+      gl_PointSize = s*(3.2/-mv.z);
+    }
+  `,
+  fragmentShader:`
+    varying vec3 vCol; varying float vFlicker; uniform float uT, uEx;
+    void main(){
+      vec2 uv=gl_PointCoord-0.5; float r=dot(uv,uv);
+      if(r>0.25) discard;
+      // punto circular 100% opaco — blanco puro sin ninguna transparencia
+      float d = sqrt(r);
+      if(d > 0.5) discard;
+      float edge = 1.0 - smoothstep(0.38, 0.5, d); // anti-alias suave en borde
+      float fade = uEx>0.0 ? max(0.0,1.0-uEx*1.1) : 1.0;
+      gl_FragColor = vec4(1.0, 1.0, 1.0, edge * fade);
+    }
+  `,
+});
+
+const textPts3D = new THREE.Points(textGeo, textMat);
+textPts3D.position.y = -0.1;
+scene.add(textPts3D);
+
+/* ─────────────────────────────────────────
+   EXPLOSIÓN
+   ───────────────────────────────────────── */
+const ePos = new Float32Array(N_EXPL*3);
+const eVel = new Float32Array(N_EXPL*3); // Float32Array más cache-friendly
+const eCol = new Float32Array(N_EXPL*3);
+for(let i=0;i<N_EXPL;i++){
+  const ang=Math.random()*Math.PI*2, elv=(Math.random()-0.3)*Math.PI, spd=Math.random()*0.07+0.02;
+  eVel[i*3]=Math.cos(ang)*Math.cos(elv)*spd;
+  eVel[i*3+1]=(Math.sin(elv)+0.04)*spd;
+  eVel[i*3+2]=Math.sin(ang)*Math.cos(elv)*spd*0.5;
+  const r=Math.random()<0.55?1:0;
+  eCol[i*3]=1; eCol[i*3+1]=r?0.06:0.42; eCol[i*3+2]=r?0.25:0.6;
+}
+const eGeo = new THREE.BufferGeometry();
+eGeo.setAttribute('position',new THREE.BufferAttribute(ePos,3));
+eGeo.setAttribute('color',   new THREE.BufferAttribute(eCol,3));
+const eMat = new THREE.PointsMaterial({
+  vertexColors:true, size:isMobile?0.09:0.07,
+  transparent:true, opacity:0, depthWrite:false,
+});
+const ePts = new THREE.Points(eGeo, eMat);
+ePts.position.y = -0.1;
+scene.add(ePts);
+
+/* ─────────────────────────────────────────
+   ANILLO ORBITAL — 100% CSS
+   ───────────────────────────────────────── */
+const ringInner = document.getElementById('ring-inner');
+const RING_TEXT = '💗 Vane 💗  •  🌹 Siempre ✨  •  💕 Eres Mi Todo 💕  •  ';
+const chars = RING_TEXT.split('');
+const R_PX = isMobile ? 118 : 138;
+chars.forEach((ch,i)=>{
+  const s = document.createElement('span');
+  s.textContent = ch;
+  const a = (i/chars.length)*Math.PI*2;
+  s.style.cssText = `transform:rotate(${a}rad) translateX(${R_PX}px)`;
+  ringInner.appendChild(s);
+});
+
+/* ─────────────────────────────────────────
+   EXPLOSIÓN TRIGGER
+   ───────────────────────────────────────── */
+let exploding=false, explTime=0;
+function triggerExplosion(){
+  if(exploding) return;
+  exploding=true; explTime=0; eMat.opacity=0.92;
+  const ep = ePts.geometry.attributes.position.array;
+  for(let i=0;i<N_EXPL;i++){
+    const [bx,by,bz]=heartSurface(Math.random()*Math.PI*2,Math.random()*Math.PI*2);
+    ep[i*3]=bx; ep[i*3+1]=by; ep[i*3+2]=bz;
+    const ang=Math.random()*Math.PI*2, elv=(Math.random()-0.3)*Math.PI, spd=Math.random()*0.07+0.02;
+    eVel[i*3]=Math.cos(ang)*Math.cos(elv)*spd;
+    eVel[i*3+1]=(Math.sin(elv)+0.04)*spd;
+    eVel[i*3+2]=Math.sin(ang)*Math.cos(elv)*spd*0.5;
+  }
+  ePts.geometry.attributes.position.needsUpdate=true;
+  const btn=document.getElementById('btn');
+  btn.textContent='💖 ¡Te adoro mi Vane hermosa 💖';
+  setTimeout(()=>{ btn.textContent='Toca aqui'; },3000);
+}
+document.getElementById('btn').addEventListener('click', triggerExplosion);
+document.getElementById('btn').addEventListener('touchend', e=>{ e.preventDefault(); triggerExplosion(); });
+setTimeout(triggerExplosion, 1600);
+
+/* ─────────────────────────────────────────
+   INPUT — gyroscope en móvil, mouse en desktop
+   ───────────────────────────────────────── */
+let tX=0, tY=0, cX=0, cY=0;
+
+// Giroscopio en móvil (mucho más suave que touch)
+if(isMobile && window.DeviceOrientationEvent){
+  window.addEventListener('deviceorientation', e=>{
+    if(e.gamma!=null){
+      tY = (e.gamma/45)*0.4;   // inclinación lateral
+      tX = (e.beta!=null?(e.beta-45)/45:0)*-0.2; // inclinación frontal
+    }
+  }, {passive:true});
+}
+
+// Touch como respaldo
+document.addEventListener('touchmove', e=>{
+  const t=e.touches[0];
+  tY=((t.clientX/window.innerWidth)-0.5)*0.5;
+  tX=((t.clientY/window.innerHeight)-0.5)*-0.3;
+},{passive:true});
+
+// Mouse en desktop
+document.addEventListener('mousemove', e=>{
+  tY=((e.clientX/window.innerWidth)-0.5)*0.55;
+  tX=((e.clientY/window.innerHeight)-0.5)*-0.32;
+});
+
+/* ─────────────────────────────────────────
+   RESIZE
+   ───────────────────────────────────────── */
+let resizeTimer;
+window.addEventListener('resize',()=>{
+  clearTimeout(resizeTimer);
+  resizeTimer=setTimeout(()=>{
+    camera.aspect=window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth,window.innerHeight);
+  },150);
+});
+
+/* ─────────────────────────────────────────
+   LOOP — delta time real para FPS estable
+   ───────────────────────────────────────── */
+const clock = new THREE.Clock();
+let lastTime = 0;
+// Limitar a 60fps para no desperdiciar batería en pantallas 90/120hz
+const TARGET_DT = 1/60;
+let accumDT = 0;
+
+// Visibilidad: pausar cuando la pestaña no está visible
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden) clock.start();
+});
+
+function animate(now){
+  requestAnimationFrame(animate);
+
+  const dt = clock.getDelta();
+  // Clamp delta — evita saltos si la pestaña pierde foco
+  const safeDT = Math.min(dt, 0.05);
+  accumDT += safeDT;
+
+  // Limitar actualizaciones de CPU a 60fps
+  if(accumDT < TARGET_DT) return;
+  // Permitir hasta 2 frames acumulados para no perder animación
+  accumDT = accumDT > TARGET_DT*2 ? TARGET_DT : accumDT - TARGET_DT;
+
+  const t = clock.elapsedTime;
+
+  heartMat.uniforms.uT.value = t;
+  glowMat.uniforms.uT.value  = t;
+  textMat.uniforms.uT.value  = t;
+
+  // Rotación suave con lerp — factor dependiente del dt
+  const lf = 1 - Math.pow(0.05, safeDT*60);
+  cX += (tX-cX)*lf;
+  cY += (tY-cY)*lf;
+
+  heart.rotation.x    = cX;
+  heart.rotation.y    = cY + Math.sin(t*0.28)*0.07;
+  glowPts.rotation.x  = cX;
+  glowPts.rotation.y  = heart.rotation.y;
+  textPts3D.rotation.x = cX;
+  textPts3D.rotation.y = heart.rotation.y;
+
+  // Explosión — actualizar CPU solo mientras activa
+  if(exploding){
+    explTime += safeDT;
+    const ep = ePts.geometry.attributes.position.array;
+    const ev = eVel;
+    for(let i=0;i<N_EXPL;i++){
+      const i3=i*3;
+      ev[i3+1] -= 0.0007*safeDT*60; // gravedad frame-rate independiente
+      ep[i3]   += ev[i3]   * safeDT * 60;
+      ep[i3+1] += ev[i3+1] * safeDT * 60;
+      ep[i3+2] += ev[i3+2] * safeDT * 60;
+    }
+    ePts.geometry.attributes.position.needsUpdate = true;
+    eMat.opacity = Math.max(0, 0.92 - explTime*0.3);
+    heartMat.uniforms.uEx.value = explTime<0.5
+      ? explTime*0.55
+      : Math.max(0, 0.275-(explTime-0.5)*0.5);
+    textMat.uniforms.uEx.value = heartMat.uniforms.uEx.value;
+    if(explTime>3.2){
+      exploding=false;
+      heartMat.uniforms.uEx.value=0;
+      textMat.uniforms.uEx.value=0;
+      eMat.opacity=0;
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
